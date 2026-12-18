@@ -2,7 +2,7 @@
 
 *Draft. [PHOTO] marks a picture to take. [REPO] is the GitHub link, if the repo goes public.*
 
-I found my old iPod touch in a drawer. Second generation, 16 GB, made in week 46 of 2008. The plan for the evening: make it play MP3s with the real Winamp look, the 2.x skin, the EQ and the spectrum bars. It took more than an evening.
+I found my old iPod touch in a drawer. Second generation, 16 GB, made in week 46 of 2008. The plan: make it play MP3s with the real Winamp look, the 2.x skin, the EQ and the spectrum bars. It took an hour or two.
 
 [PHOTO: the iPod with WinPod playing, visualizer moving]
 
