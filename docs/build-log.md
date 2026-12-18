@@ -41,7 +41,7 @@ Took about 15 minutes. Then activation:
 
 Result: iOS 4.2.1, activated, Cydia installed.
 
-## Step 3: toolchain (in progress)
+## Step 3: toolchain
 
 - Apple clang 21 still compiles ARMv6: `clang -target armv6-apple-ios4.2 -c` gives a
   `Mach-O object arm_v6`.
@@ -115,6 +115,45 @@ libobjc from the system paths.
   `/Applications/`, run `su mobile -c uicache`. The icon appears.
 
 **Result: the test app runs on the iPod (2026-12-18).** `make && make install` does it all.
+
+## Step 5: player and equalizer
+
+- Decode: ExtAudioFile converts MP3 to 16-bit stereo at 44.1 kHz. Output: AudioQueue,
+  3 buffers of 8192 frames. Audio session category: media playback, so play goes on
+  with the screen locked. The iPod 2G has no multitasking: leaving the app stops play.
+- EQ (`src/eq.c`, own code): one RBJ peaking biquad per Winamp band (60, 170, 310, 600,
+  1k, 3k, 6k, 12k, 14k, 16k Hz), Q 1.2, ±12 dB, plus preamp. A band at 0 dB is skipped.
+  Coefficients are recomputed once per buffer after a slider moves.
+- Host test: `xcrun clang -O2 -Wall tests/eq_test.c src/eq.c -o build/eq_test && build/eq_test`.
+  9 checks pass. Seen red: a copy with b0 broken to `(1+alpha)/a0` failed 5 of the 9.
+- Link fix: the double/64-bit int helpers (`___floatdidf`, `___fixdfdi`, `___floatundidf`)
+  are in `/usr/lib/libgcc_s.1.dylib` on iOS 4, so the stub list includes it.
+- Music: copy MP3 files to `/var/mobile/Media/WinPod` over AFC:
+  `afcclient -- put song.mp3 WinPod/song.mp3`. afcclient exits 0 even when a copy fails,
+  so check the size on the device after a copy.
+
+### Measured CPU load (2026-12-18)
+
+From `idevicesyslog`: the app logs the share of wall time spent in decode and in EQ each
+second.
+
+| Case | Decode | EQ | Total |
+|------|--------|----|-------|
+| Intro, 56 kbps, 22.05 kHz, EQ off | 3 % | 0 % | 3 % |
+| 320 kbps, 44.1 kHz, EQ off | 3–4 % | 0 % | 4 % |
+| 320 kbps, 44.1 kHz, all 10 bands moved | 4 % | 12 % | 16 % |
+
+No crash and no audible dropout. There is enough room left for skin drawing.
+
+## Step 6: private Winamp assets
+
+These are kept in the git-ignored `private/` folder and are never committed. The build
+uses them only when they are there:
+
+- `private/demo.mp3`: the Winamp intro (`Src/Winamp/demo.mp3` in the Winamp source),
+  copied to the device as `WinPod/intro.mp3`. The app plays it first at launch.
+- `private/Icon.png`: the Winamp icon (`Src/Winamp/resource/WinampIcon.ico`), converted
+  with `sips -s format png`, then `sips -z 57 57`. `UIPrerenderedIcon` turns off the gloss.
 
 ## Licence note
 
