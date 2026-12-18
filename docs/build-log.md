@@ -58,7 +58,36 @@ Result: iOS 4.2.1, activated, Cydia installed.
   ship real dylib stubs, not .tbd files.
 - SDK: no public GitHub collection goes below iOS 8/9, and those have no ARMv6 libraries.
   The last SDK with ARMv6 is iOS 5.1, inside Xcode 4.4.1 (or 4.3.3), from
-  https://developer.apple.com/download/all/ (Apple ID sign-in).
+  https://developer.apple.com/download/all/ (Apple ID sign-in). We did not use it.
+
+### No old SDK needed
+
+An SDK is headers plus libraries to link against. We got both without an old Xcode:
+
+- **Headers:** the current Xcode iPhoneOS SDK. It still supports 32-bit (watchOS needs
+  ILP32), so `clang -target armv6-apple-ios4.2 -isysroot $(xcrun --sdk iphoneos
+  --show-sdk-path)` compiles a UIKit + AudioToolbox app to `Mach-O object arm_v6`.
+  Use only APIs that exist on iOS 4.
+- **Libraries:** from the iPod's own firmware. Legacy iOS Kit leaves
+  `iPod2,1_4.2.1_8C148_CustomJ.ipsw`; its root filesystem `038-0014-002.dmg` is
+  already decrypted and mounts with `hdiutil attach -readonly`. It holds
+  `/System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv6` (167 MB, magic
+  `dyld_v1   armv6`).
+- Xcode's `dsc_extractor.bundle` rejects this old cache ("code signature directory num
+  slots is incorrect"). So `tools/dsc_exports.py` reads the v1 format itself and lists
+  each library's install name, versions and exported symbols.
+- `tools/make_stubs.py` turns those lists into stub dylibs: right install name and
+  versions, symbol names, no code. The linker needs nothing more; on the iPod the real
+  libraries load. Trick: ld64 refuses a dylib without libSystem unless an input object
+  is named `exit-asm.o`, so the libSystem stub is built that way and the rest link to it.
+- `tools/start.s` replaces the old SDK's `crt1.o`: iOS 4 has no LC_MAIN, so the entry
+  point reads argc/argv from the stack and calls `main`.
+- On iOS 4, `NSObject` and `__CFConstantStringClassReference` are in CoreFoundation,
+  so always link it.
+
+Result: a test UIKit app links to `Mach-O executable arm_v6` with LC_UNIXTHREAD and
+loads UIKit, Foundation, CoreFoundation, CoreGraphics, AudioToolbox, libSystem and
+libobjc from the system paths. Not yet run on the device.
 
 ## Licence note
 
