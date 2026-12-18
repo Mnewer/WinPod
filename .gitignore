@@ -1,0 +1,3 @@
+# Toolchain built from source and downloaded SDKs: large, rebuilt by script
+/toolchain/
+.DS_Store

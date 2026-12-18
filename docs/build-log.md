@@ -1,0 +1,67 @@
+# WinPod build log
+
+Raw notes for the article. Every step, tool, version and link, in order.
+
+## Device
+
+- iPod touch 2nd generation, model MB531 (16 GB), iPod2,1, board N72AP.
+- USB product ID 0x1293.
+- Made week 46 of 2008 (serial digits 3–5), so old bootrom. Legacy iOS Kit confirms:
+  "This iPod touch 2 is an old bootrom model". Old bootrom = untethered jailbreak.
+- Ran iOS 4.2.1 (8C148), the final version for this model.
+
+## Mac
+
+- MacBook, Apple M3, macOS 27.2.1, Xcode 27.3, 8 GB RAM.
+
+## Step 1: read the device
+
+    brew install libimobiledevice
+    idevicepair pair
+    ideviceinfo
+
+Note: a full backup with `idevicebackup2` failed. macOS's AMPDevicesAgent
+(Finder/Music sync) sends a sync-cancel to the iPod. We skipped the backup.
+
+## Step 2: restore with jailbreak
+
+- Tool: Legacy iOS Kit, https://github.com/LukeZGD/Legacy-iOS-Kit (v26.12.32, 63179c3).
+- Firmware: https://secure-appldnld.apple.com/iPhone4/061-9855.20101122.Lrft6/iPod2,1_4.2.1_8C148_Restore.ipsw
+  (363,553,480 bytes, SHA-1 b9efddc7bb4350c237a8d3846af61bbfc8a2f647). Apple still signs it (Dec 2026).
+
+    ./restore.sh --old-menu
+
+Menu path: 1 Restore/Downgrade → 4 Latest iOS (4.2.1) → 2 Download Target IPSW →
+4 Start Restore → Jailbreak Option Y → Memory Option N (8 GB Mac) → Stashing N →
+pairing fails, OK → send to recovery Y → DFU helper Y, follow the button countdown.
+
+Took about 15 minutes. Then activation:
+
+    Legacy-iOS-Kit/bin/macos/ideviceactivation activate
+
+Result: iOS 4.2.1, activated, Cydia installed.
+
+## Step 3: toolchain (in progress)
+
+- Apple clang 21 still compiles ARMv6: `clang -target armv6-apple-ios4.2 -c` gives a
+  `Mach-O object arm_v6`.
+- Apple ld refuses: "ld: linking for armv6 is no longer supported". `-ld_classic` is gone.
+- Homebrew `ld64.lld` 23.1.7 refuses: "missing or unsupported -arch armv6".
+- ld64 from https://github.com/tpoechtrager/cctools-port (7c795a0) works. Build:
+
+      cd toolchain/cctools-port/cctools
+      ./configure --prefix=$PWD/../../cctools --target=arm-apple-darwin11
+      make -j4 && make install
+
+  Result: `arm-apple-darwin11-ld`, ld64-957.1, "configured to support archs: armv6 ...".
+  A test link gave `Mach-O executable arm_v6`. No libtapi needed: iOS 5.1-era SDKs
+  ship real dylib stubs, not .tbd files.
+- SDK: no public GitHub collection goes below iOS 8/9, and those have no ARMv6 libraries.
+  The last SDK with ARMv6 is iOS 5.1, inside Xcode 4.4.1 (or 4.3.3), from
+  https://developer.apple.com/download/all/ (Apple ID sign-in).
+
+## Licence note
+
+Winamp source (Winamp Collaborative License) forbids sharing modified code or forks.
+This repo uses none of it: own equalizer code, and skins are loaded at runtime from
+`.wsz` files the user supplies.
