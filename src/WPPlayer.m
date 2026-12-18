@@ -131,7 +131,11 @@ static double ticksToSeconds(uint64_t t) {
         atEnd = YES;
         // Let queued audio finish, then report the end on the main thread.
         AudioQueueStop(queue, false);
+        // The AudioQueue thread has no autorelease pool; without one the NSNumber leaks
+        // (syslog: "_NSAutoreleaseNoPool ... just leaking").
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         [self performSelectorOnMainThread:@selector(finished:) withObject:[NSNumber numberWithUnsignedInt:generation] waitUntilDone:NO];
+        [pool drain];
         return;
     }
     eq_process_s16(&eq, (int16_t *)buf->mAudioData, (int)frames);
