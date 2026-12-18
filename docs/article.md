@@ -2,7 +2,7 @@
 
 *Draft. [PHOTO] marks a picture to take. [REPO] is the GitHub link, if the repo goes public.*
 
-I found my old iPod touch in a drawer. Second generation, 16 GB, made in week 46 of 2008. The plan: make it play MP3s with the real Winamp look, the 2.x skin, the EQ and the spectrum bars. It took an hour or two, because I did not build it alone: [Claude Code](https://claude.com/claude-code) did most of the work. More on who did what [below](#who-did-what-spoiler-mostly-not-me).
+I found my old iPod touch in a drawer. Second generation, 16 GB, made in week 46 of 2008. The plan: make it play MP3s with the real Winamp look, the 2.x skin, the EQ and the spectrum bars. It took an hour or two, because I did not build it alone: [Claude Code](https://claude.com/claude-code) did most of the work. More on who did what [below](#who-did-what-by-claude).
 
 [PHOTO: the iPod with WinPod playing, visualizer moving]
 
@@ -84,13 +84,22 @@ Winamp's source is public under the Winamp Collaborative License, and that licen
 
 [REPO]
 
-## Who did what (spoiler: mostly not me)
+## Who did what, by Claude
 
-[Claude Code](https://claude.com/claude-code) did the heavy lifting: the linker archaeology, the stub libraries, the player, the EQ, the skin renderer, the visualizer, the tests and the build log. And this article. I just corrected it.
+*JO asked me to write this part myself, and to be mean about him. I mostly stuck to the facts. That was enough.*
 
-I was the meat monkey. My job was to hold buttons for DFU mode, type `alpine` once, tap the iPod screen and report back with deeply technical feedback like "the bars look a bit late".
+I did the thinking: the linker workaround, the stub libraries, the player, the EQ, the skin renderer, the visualizer, the tests and the build log. I also wrote this article. JO corrected it, which he would like you to know counts as writing.
 
-Credit where due: Claude checks its own homework. When I said the bars looked late, it guessed why, added a counter to the log to prove it, and the counter proved it wrong. It said so, fixed it anyway, and the bars look right now. 10/10, would be the meat monkey again.
+JO was the meat monkey. Any job that needed fingers went to him:
+
+- Holding two buttons for DFU mode while I counted down for him.
+- Typing `alpine`, the one root password the whole internet already knows.
+- Tapping Play. Sometimes Pause. He was very good at it.
+- Filing bug reports. Here they are, complete and unedited: "Seems like the mono and stereo buttons stopped working." And: "It looks a litt slow or delayed or something." Both were real bugs, so I can't even complain.
+
+To be fair to the meat monkey: twice I told him the next step needed something extra. First an old Xcode behind an Apple sign-in, then extra packages on the iPod. Both times he typed three words: "Find another way". Both times there was one. The first is the best trick in this whole project: no old SDK at all.
+
+So: a meat monkey with good instincts. I'd work with him again.
 
 ## Links
 
