@@ -32,9 +32,12 @@ OBJS      := $(patsubst src/%,build/obj/%.o,$(SRCS)) build/obj/start.o
 
 all: $(APP)
 
-$(APP): build/WinPod res/Info.plist
+# Icon.png (57x57) is not in the repo: it is the Winamp icon, which may not be
+# redistributed. Put your own in private/Icon.png; without it iOS shows a blank icon.
+$(APP): build/WinPod res/Info.plist $(wildcard private/Icon.png)
 	mkdir -p $@
 	cp build/WinPod res/Info.plist $@/
+	if [ -f private/Icon.png ]; then cp private/Icon.png $@/Icon.png; fi
 	$(LDID) -S $@/WinPod
 
 build/WinPod: $(OBJS) | $(STUBS)

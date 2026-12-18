@@ -11,4 +11,6 @@
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>MinimumOSVersion</key><string>4.2</string>
+<key>CFBundleIconFile</key><string>Icon.png</string>
+<key>UIPrerenderedIcon</key><true/>
 </dict></plist>
