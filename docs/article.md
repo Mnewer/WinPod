@@ -2,7 +2,7 @@
 
 *Draft. [PHOTO] marks a picture to take. [REPO] is the GitHub link, if the repo goes public.*
 
-I found my old iPod touch in a drawer. Second generation, 16 GB, made in week 46 of 2008. The plan: make it play MP3s with the real Winamp look, the 2.x skin, the EQ and the spectrum bars. It took an hour or two, because I did not build it alone: [Claude Code](https://claude.com/claude-code) did most of the work. More on that [below](#built-with-claude-code).
+I found my old iPod touch in a drawer. Second generation, 16 GB, made in week 46 of 2008. The plan: make it play MP3s with the real Winamp look, the 2.x skin, the EQ and the spectrum bars. It took an hour or two, because I did not build it alone: [Claude Code](https://claude.com/claude-code) did most of the work. More on who did what [below](#who-did-what-spoiler-mostly-not-me).
 
 [PHOTO: the iPod with WinPod playing, visualizer moving]
 
@@ -84,24 +84,13 @@ Winamp's source is public under the Winamp Collaborative License, and that licen
 
 [REPO]
 
-## Built with Claude Code
+## Who did what (spoiler: mostly not me)
 
-I want to be clear about who did what, because it is the main reason this took an hour or two and not a weekend of reading 15-year-old forum posts.
+[Claude Code](https://claude.com/claude-code) did the heavy lifting: the linker archaeology, the stub libraries, the player, the EQ, the skin renderer, the visualizer, the tests and the build log. And this article. I just corrected it.
 
-**Claude Code** (Claude Opus 5.5, in the Claude desktop app) did the engineering:
-- found out why the modern linker refuses ARMv6, and found the way around it
-- wrote the cache reader and stub generator, the player, the EQ, the BMP decoder, the skin renderer, the visualizer and the tests
-- ran every build, installed over SSH and read the iPod's system log to find what was wrong
-- measured the CPU cost on the device before and after each fix, and wrote it all down in a build log
+I was the meat monkey. My job was to hold buttons for DFU mode, type `alpine` once, tap the iPod screen and report back with deeply technical feedback like "the bars look a bit late".
 
-**I** did what needs hands and ears:
-- pressed the buttons for DFU mode, typed the root password once and made the SSH key
-- played songs on the iPod and said what was off, like "the stereo light stopped working" or "the bars look a bit late"
-- picked the songs and pointed Claude at the skin files
-
-Claude also wrote this article, from its build log and my notes. I read it and corrected it.
-
-What impressed me most was not the code. It was that Claude checked its own guesses. When I said the bars looked late, it guessed the audio clock was coarse, added a counter to the log and tested it on the iPod. The guess was wrong, the log said so, and it said so too.
+Credit where due: Claude checks its own homework. When I said the bars looked late, it guessed why, added a counter to the log to prove it, and the counter proved it wrong. It said so, fixed it anyway, and the bars look right now. 10/10, would be the meat monkey again.
 
 ## Links
 
