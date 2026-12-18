@@ -20,9 +20,10 @@ SSH_CFG   := tools/ssh_config
 TARGET    := armv6-apple-ios4.2
 # MRC, not ARC: ARC needs the iOS 5 runtime. No selector stubs: they need a newer libobjc.
 CFLAGS    := -target $(TARGET) -isysroot $(SDK) -Os -fno-objc-arc -fno-objc-msgsend-selector-stubs \
-             -Wall -Wno-incompatible-sysroot
+             -Wall -Wno-incompatible-sysroot -Wno-unused-command-line-argument
 FRAMEWORKS := UIKit Foundation CoreFoundation CoreGraphics QuartzCore AudioToolbox AVFoundation
-STUB_IMAGES := /usr/lib/libSystem.B.dylib /usr/lib/libobjc.A.dylib \
+# libgcc_s: 64-bit int <-> double helpers (___floatdidf ...) that armv6 code calls.
+STUB_IMAGES := /usr/lib/libSystem.B.dylib /usr/lib/libobjc.A.dylib /usr/lib/libgcc_s.1.dylib \
                $(foreach f,$(FRAMEWORKS),/System/Library/Frameworks/$(f).framework/$(f))
 
 APP       := build/WinPod.app
@@ -39,7 +40,7 @@ $(APP): build/WinPod res/Info.plist
 build/WinPod: $(OBJS) | $(STUBS)
 	$(LD) -arch armv6 -ios_version_min 4.2 -e start -dead_strip $(OBJS) \
 	  -F$(STUBS)/System/Library/Frameworks $(foreach f,$(FRAMEWORKS),-framework $(f)) \
-	  $(STUBS)/usr/lib/libSystem.B.dylib $(STUBS)/usr/lib/libobjc.A.dylib -o $@
+	  $(STUBS)/usr/lib/libSystem.B.dylib $(STUBS)/usr/lib/libobjc.A.dylib $(STUBS)/usr/lib/libgcc_s.1.dylib -o $@
 
 build/obj/%.o: src/%
 	mkdir -p $(dir $@)
