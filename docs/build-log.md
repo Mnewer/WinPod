@@ -208,6 +208,40 @@ each frame now gets its own copy.
 - EQ on/off, preamp and the 10 bands are saved in NSUserDefaults when they change and
   are loaded at launch.
 
+## Step 9: kiosk mode, research
+
+Goal: the iPod shows only WinPod. iOS stays underneath; a SpringBoard tweak hides it.
+
+What the iPod has (read with `dpkg -l` over SSH):
+
+- `mobilesubstrate` 0.9.7114 and `com.saurik.substrate.safemode` 0.9.6006. If a tweak
+  crashes SpringBoard, it restarts in safe mode without tweaks.
+- `sshd` is its own launchd daemon (`/Library/LaunchDaemons/com.openssh.sshd.plist`), so
+  SSH does not depend on SpringBoard.
+- `CydiaSubstrate.h` and the CydiaSubstrate library (armv6/armv7/arm64) are on the device.
+  Copied to the git-ignored `toolchain/substrate/` for linking; not ours to publish.
+
+SpringBoard's methods: copied `/System/Library/CoreServices/SpringBoard.app/SpringBoard`
+(armv6, not encrypted) to `toolchain/ios421/SpringBoard/`, then
+`xcrun otool -oV` and a small parser: 307 classes, 5577 unique methods. The ones the
+kiosk needs, with their type strings:
+
+| Method | Type |
+| --- | --- |
+| `-[SpringBoard applicationDidFinishLaunching:]` | `v12@0:4@8` |
+| `-[SpringBoard menuButtonDown:]` / `menuButtonUp:` | `v12@0:4^{__GSEvent=}8` |
+| `-[SpringBoard _menuButtonWasHeld]` | `v8@0:4` |
+| `-[SpringBoard _accessibilityFrontMostApplication]` | `@8@0:4` |
+| `-[SpringBoard setMenuButtonInterceptApp:]` | `v12@0:4@8` |
+| `+[SBApplicationController sharedInstance]`, `-applicationWithDisplayIdentifier:` | `@12@0:4@8` |
+| `+[SBUIController sharedInstance]`, `-activateApplicationAnimated:` | `v12@0:4@8` |
+| `-[SBUIController clickedMenuButton]` | `c8@0:4` |
+| `-[SBApplication exitedCommon]` / `exitedAbnormally` | `v8@0:4` |
+| `+[SBAwayController sharedAwayController]`, `-isLocked`, `-unlockWithSound:` | `c8@0:4`, `v12@0:4c8` |
+
+Not known yet: whether `activateApplicationAnimated:` works while the lock screen is up
+at boot, and whether music keeps playing with the screen locked.
+
 ## Licence note
 
 Winamp source (Winamp Collaborative License) forbids sharing modified code or forks.
