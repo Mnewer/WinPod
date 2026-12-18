@@ -8,12 +8,38 @@
 #include <string.h>
 #include <strings.h>
 
+static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
 static const char *const sheet_file[SKS_COUNT] = {
     "main.bmp", "cbuttons.bmp", "titlebar.bmp", "numbers.bmp", "text.bmp", "playpaus.bmp",
     "monoster.bmp", "posbar.bmp", "volume.bmp", "balance.bmp", "shufrep.bmp", "eqmain.bmp",
 };
 
 // ---------------------------------------------------------------- loading
+
+// Red at the top of the box to green at the bottom, grey peaks: the classic look.
+static const uint8_t default_viscolor[24][3] = {
+    {0, 0, 0},       {24, 33, 41},    {239, 49, 16},   {206, 41, 16},   {214, 90, 0},
+    {214, 102, 0},   {214, 115, 0},   {198, 123, 8},   {222, 165, 24},  {214, 181, 33},
+    {189, 222, 41},  {148, 222, 33},  {41, 206, 16},   {50, 190, 16},   {57, 181, 16},
+    {49, 156, 8},    {41, 148, 0},    {24, 132, 8},    {255, 255, 255}, {214, 214, 222},
+    {181, 189, 189}, {160, 170, 175}, {148, 156, 165}, {150, 150, 150},
+};
+
+// viscolor.txt: one colour a line as "r,g,b", anything after the third number ignored.
+static void load_viscolor(const char *path, uint8_t out[24][3]) {
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    for (int n = 0; n < 24 && fgets(line, sizeof line, f); ) {
+        int r, g, b;
+        if (sscanf(line, " %d , %d , %d", &r, &g, &b) == 3) {
+            out[n][0] = (uint8_t)clamp255(r); out[n][1] = (uint8_t)clamp255(g); out[n][2] = (uint8_t)clamp255(b);
+            n++;
+        }
+    }
+    fclose(f);
+}
 
 static int load_bmp(const char *path, bmp_image *im) {
     FILE *f = fopen(path, "rb");
@@ -31,11 +57,17 @@ static int load_bmp(const char *path, bmp_image *im) {
 
 int skin_load_dir(skin_t *skin, const char *dir) {
     memset(skin, 0, sizeof *skin);
+    memcpy(skin->viscolor, default_viscolor, sizeof default_viscolor);
     DIR *d = opendir(dir);
     if (!d) return 0;
     int found = 0;
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
+        if (strcasecmp(e->d_name, "viscolor.txt") == 0) {
+            char path[1024];
+            snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+            load_viscolor(path, skin->viscolor);
+        }
         for (int i = 0; i < SKS_COUNT; i++) {
             if (skin->sheet[i].rgba || strcasecmp(e->d_name, sheet_file[i]) != 0) continue;
             char path[1024];
@@ -78,6 +110,27 @@ static void blit(canvas *c, const skin_t *s, int sheet, int sx, int sy, int w, i
     for (int y = y0; y < y1; y++)
         memcpy(c->px + ((size_t)y * SKIN_W + x0) * 4,
                im->rgba + ((size_t)(sy + y - dy) * im->w + sx + x0 - dx) * 4, (size_t)(x1 - x0) * 4);
+}
+
+static void fill(canvas *c, const uint8_t *rgb, int x, int y, int w, int h) {
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x; xx < x + w; xx++) {
+            if (xx < c->cx0 || xx >= c->cx1 || yy < c->cy0 || yy >= c->cy1) continue;
+            uint8_t *p = c->px + ((size_t)yy * SKIN_W + xx) * 4;
+            p[0] = rgb[0]; p[1] = rgb[1]; p[2] = rgb[2]; p[3] = 255;
+        }
+}
+
+// Spectrum in the 76 x 16 box at (24, 43): each pixel row has its own colour, so a tall
+// bar runs green to red. The box background comes from main.bmp.
+static void draw_vis(canvas *c, const skin_t *s, const skin_main_state *st) {
+    for (int i = 0; i < VIS_BARS; i++) {
+        int x = 24 + i * 4, h = st->vis[i] > VIS_HEIGHT ? VIS_HEIGHT : st->vis[i];
+        for (int row = VIS_HEIGHT - h; row < VIS_HEIGHT; row++)
+            fill(c, s->viscolor[2 + row], x, 43 + row, 3, 1);
+        int p = st->vis_peak[i];
+        if (p > 0 && p <= VIS_HEIGHT) fill(c, s->viscolor[23], x, 43 + VIS_HEIGHT - p, 3, 1);
+    }
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -132,6 +185,7 @@ void skin_draw_main(uint8_t *px, const skin_t *s, const skin_main_state *st) {
     canvas cv = full(px), *c = &cv;
     blit(c, s, SKS_MAIN, 0, 0, SKIN_W, SKIN_H, 0, 0);
     blit(c, s, SKS_TITLEBAR, 27, 0, SKIN_W, 14, 0, 0);
+    if (st->play_state == SK_PLAYING) draw_vis(c, s, st);
 
     // Play state indicator and time.
     int ps = st->play_state;

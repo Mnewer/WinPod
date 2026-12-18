@@ -32,6 +32,10 @@ int main(int argc, char **argv) {
     skin_eq_state ea = { 1, 0, 0, { 12, 8, 4, 0, -4, -8, -12, -6, 0, 6 }, SK_NONE };
     skin_eq_state eb = { 0, 1, -6, { 0 }, SK_EQ_BAND0 + 3 };
     ea.pressed = SK_EQ_PREAMP;
+    for (int i = 0; i < VIS_BARS; i++) {   // a rock-like spectrum: strong lows, falling highs
+        a.vis[i] = (uint8_t)(i < 4 ? 14 - i : 12 - i / 2);
+        a.vis_peak[i] = (uint8_t)(a.vis[i] + 2 > VIS_HEIGHT ? VIS_HEIGHT : a.vis[i] + 2);
+    }
 
     CGImageRef tiles[4] = { render(&skin, 0, &a), render(&skin, 1, &ea), render(&skin, 0, &b), render(&skin, 1, &eb) };
     const int k = 3, gap = 4;

@@ -78,9 +78,10 @@ test:
 	mkdir -p build
 	$(HOSTCC) tests/eq_test.c src/eq.c -o build/eq_test && build/eq_test
 	$(HOSTCC) tests/eq_presets_test.c src/eq_presets.c -o build/eq_presets_test && build/eq_presets_test
+	$(HOSTCC) tests/vis_test.c src/vis.c -o build/vis_test && build/vis_test
 preview:
 	mkdir -p build
-	$(HOSTCC) tools/skin_preview.c src/skin.c src/bmp.c $(HOSTFW) -o build/skin_preview
+	$(HOSTCC) tools/skin_preview.c src/skin.c src/bmp.c src/vis.c $(HOSTFW) -o build/skin_preview
 	build/skin_preview $(SKIN) build/preview.png
 
 clean:

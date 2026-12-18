@@ -1,5 +1,6 @@
 #import "WPPlayer.h"
 #include <mach/mach_time.h>
+#include "vis.h"
 
 NSString *const WPPlayerTrackFinished = @"WPPlayerTrackFinished";
 
@@ -10,9 +11,15 @@ NSString *const WPPlayerTrackFinished = @"WPPlayerTrackFinished";
 // 8192 frames = 186 ms per buffer, 557 ms queued. Large on purpose: the ARM11 is slow
 // and a short queue underruns when the UI thread is busy.
 #define FRAMES_PER_BUFFER 8192
+// One spectrum per 1024 frames (23 ms); 64 of them cover 1.5 s, more than the 0.56 s
+// of audio that is queued ahead of what is heard.
+#define VIS_STEP 1024
+#define VIS_RING 64
 
 @interface WPPlayer ()
 - (void)fill:(AudioQueueBufferRef)buf;
+- (void)clearSpectra;
+- (SInt64)playingFrame;
 @end
 
 static void outputCallback(void *user, AudioQueueRef q, AudioQueueBufferRef buf) {
@@ -39,7 +46,15 @@ static double ticksToSeconds(uint64_t t) {
     float volume;
     volatile float gainL, gainR;  // balance, applied on the audio thread
     // Load accounting, written on the audio thread.
-    volatile uint64_t decodeTicks, eqTicks;
+    volatile uint64_t decodeTicks, eqTicks, visTicks;
+    // Spectra by the frame they end at, written on the audio thread, read on the main one.
+    uint8_t visRing[VIS_RING][VIS_BARS];
+    volatile SInt64 visFrame[VIS_RING];
+    unsigned visNext;
+    SInt64 queueBase;   // frame at which the queue's sample time was 0
+    SInt64 clockFrame;  // last distinct queue clock reading, -1 for none
+    uint64_t clockHost; // mach time when it was read
+    unsigned clockChanges;
     volatile SInt64 loadFrames;
 }
 
@@ -120,6 +135,8 @@ static double ticksToSeconds(uint64_t t) {
 
     AudioQueueSetParameter(queue, kAudioQueueParam_Volume, volume);
     framesRead = 0;
+    queueBase = 0;
+    [self clearSpectra];
     atEnd = NO;
     eq_reset_state(&eq);
     for (int i = 0; i < BUFFERS; i++) {
@@ -171,8 +188,18 @@ static double ticksToSeconds(uint64_t t) {
     }
     uint64_t t2 = mach_absolute_time();
 
+    // Spectrum of what will be heard, EQ and balance included.
+    const int16_t *pcm = (const int16_t *)buf->mAudioData;
+    for (UInt32 end = VIS_STEP; end <= frames; end += VIS_STEP) {
+        unsigned slot = visNext++ % VIS_RING;
+        vis_analyze(pcm + (end - VIS_FFT) * 2, RATE, visRing[slot]);
+        visFrame[slot] = framesRead + end;
+    }
+    uint64_t t3 = mach_absolute_time();
+
     decodeTicks += t1 - t0;
     eqTicks += t2 - t1;
+    visTicks += t3 - t2;
     loadFrames += frames;
     framesRead += frames;
 
@@ -226,6 +253,8 @@ static double ticksToSeconds(uint64_t t) {
     // ExtAudioFileSeek counts frames at the file's own sample rate, not the client rate.
     ExtAudioFileSeek(file, (SInt64)(seconds * srcRate));
     framesRead = (SInt64)(seconds * RATE);
+    queueBase = framesRead;   // AudioQueueStop resets the queue's sample time
+    [self clearSpectra];
     atEnd = NO;
     eq_reset_state(&eq);
     for (int i = 0; i < BUFFERS; i++) [self fill:buffers[i]];
@@ -252,11 +281,62 @@ static double ticksToSeconds(uint64_t t) {
 - (BOOL)isPaused { return paused; }
 - (double)duration { return totalFrames / RATE; }
 
+- (void)clearSpectra {
+    for (int i = 0; i < VIS_RING; i++) visFrame[i] = -1;
+    clockFrame = -1;
+}
+
+// Frame being heard now: the queue's own clock, or -1 if it has none yet.
+- (SInt64)playingFrame {
+    if (!queue || !playing) return -1;
+    AudioTimeStamp ts;
+    if (AudioQueueGetCurrentTime(queue, NULL, &ts, NULL) != noErr || !(ts.mFlags & kAudioTimeStampSampleTimeValid))
+        return -1;
+    SInt64 raw = queueBase + (SInt64)ts.mSampleTime;
+    uint64_t now = mach_absolute_time();
+    if (raw != clockFrame) {
+        clockFrame = raw;
+        clockHost = now;
+        clockChanges++;
+    }
+    if (paused) return raw;
+    // The queue clock may move in steps; between steps, count on with the host clock,
+    // at most one buffer ahead of the last reading.
+    SInt64 f = raw + (SInt64)(ticksToSeconds(now - clockHost) * RATE);
+    return f > raw + FRAMES_PER_BUFFER ? raw + FRAMES_PER_BUFFER : f;
+}
+
+- (unsigned)takeClockChanges {
+    unsigned n = clockChanges;
+    clockChanges = 0;
+    return n;
+}
+
 - (double)currentTime {
-    // Frames read run ~0.5 s ahead of what is heard (the queued buffers). Close enough
-    // for a time display; the skin's seek bar can use AudioQueueGetCurrentTime later.
-    double t = (framesRead - (double)FRAMES_PER_BUFFER * (BUFFERS - 1)) / RATE;
+    SInt64 f = [self playingFrame];
+    // Fallback: frames read run ~0.5 s ahead of what is heard (the queued buffers).
+    double t = (f >= 0 ? f : framesRead - (double)FRAMES_PER_BUFFER * (BUFFERS - 1)) / RATE;
     return t < 0 ? 0 : t;
+}
+
+- (BOOL)spectrum:(uint8_t *)out {
+    SInt64 now = [self playingFrame], best = -1;
+    int slot = -1;
+    if (now < 0) return NO;
+    for (int i = 0; i < VIS_RING; i++) {
+        SInt64 f = visFrame[i];
+        if (f >= 0 && f <= now + VIS_STEP / 2 && f > best) { best = f; slot = i; }
+    }
+    if (slot < 0) return NO;
+    memcpy(out, visRing[slot], VIS_BARS);
+    return YES;
+}
+
+- (double)takeVisLoad {
+    double audio = loadFrames / RATE;
+    double v = audio > 0 ? ticksToSeconds(visTicks) / audio : 0;
+    visTicks = 0;
+    return v;
 }
 
 - (void)takeLoadDecode:(double *)decode eq:(double *)eqLoad {

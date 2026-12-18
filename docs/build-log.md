@@ -193,6 +193,21 @@ uses them only when they are there:
 A first version wrote the next frame into the pixels the layer was still showing;
 each frame now gets its own copy.
 
+## Step 8: visualizer and saved EQ
+
+- `src/vis.c`: own radix-2 FFT, 512 points, Hann window. 19 bars on log-spaced bands
+  from 50 Hz to 16 kHz, 48 dB range (3 dB per pixel). Colours come from the skin's
+  `viscolor.txt`. A bar rises at once and falls 1 px per frame; the peak holds 12
+  frames. `make test` runs 14 checks.
+- The player computes one spectrum per 1024 frames on the audio thread, after EQ and
+  balance, into a ring of 64. The screen (20 updates a second) shows the spectrum at the
+  frame being played, from `AudioQueueGetCurrentTime`. Cost on the iPod: about 1.5 % CPU.
+- The bars looked late. The log showed the queue clock moves about 28 times a second
+  (steps of about 36 ms). Between steps the app now counts forward with the host clock,
+  at most one buffer ahead. After that, every screen update got a new spectrum.
+- EQ on/off, preamp and the 10 bands are saved in NSUserDefaults when they change and
+  are loaded at launch.
+
 ## Licence note
 
 Winamp source (Winamp Collaborative License) forbids sharing modified code or forks.

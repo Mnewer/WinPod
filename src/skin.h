@@ -9,6 +9,7 @@
 #define WINPOD_SKIN_H
 
 #include "bmp.h"
+#include "vis.h"
 
 #define SKIN_W 275
 #define SKIN_H 116
@@ -22,6 +23,9 @@ enum {
 typedef struct {
     bmp_image sheet[SKS_COUNT];   // rgba NULL when the skin lacks the file
     int balance_shared;           // sheet[SKS_BALANCE] is a copy of the volume sheet
+    // viscolor.txt: 0 background, 1 dots, 2..17 spectrum rows top to bottom, 23 peaks.
+    // Classic default colours when the skin has no file.
+    uint8_t viscolor[24][3];
 } skin_t;
 
 // Element ids for hit-testing and the pressed state.
@@ -47,6 +51,8 @@ typedef struct {
     float balance;           // -1 (left) .. 1 (right)
     int shuffle, repeat, eq_on, pl_on;
     int pressed;             // element under a finger, SK_NONE for none
+    uint8_t vis[VIS_BARS];       // spectrum bar heights 0..VIS_HEIGHT
+    uint8_t vis_peak[VIS_BARS];  // peak dots, 0 for none
 } skin_main_state;
 
 typedef struct {

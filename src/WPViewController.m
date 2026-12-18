@@ -13,8 +13,10 @@
 #define MAX_PRESETS 64
 // A classic skin, unpacked: the .bmp files of a .wsz in one folder. User-supplied.
 #define SKIN_DIR @"/var/mobile/Media/WinPod/Skin"
-// The marquee moves 5 px (one character) per tick.
-#define TICK 0.25
+// The visualizer runs at 1/TICK frames a second; time and marquee every SLOW ticks
+// (0.25 s, the marquee moving 5 px, one character, each time).
+#define TICK 0.05
+#define SLOW 5
 
 @implementation WPViewController {
     WPPlayer *player;
@@ -29,6 +31,9 @@
     int ticks;
     BOOL seeking;
     BOOL introPlaying;
+    vis_state vis;
+    uint8_t lastTarget[VIS_BARS];
+    int newSpectra;   // debug: ticks that got a different spectrum, per second
     char titleBuf[256];
     eq_preset presets[MAX_PRESETS];
     int presetCount;
@@ -132,6 +137,33 @@
 
 #pragma mark - EQ presets
 
+// The EQ (on/off, preamp, 10 bands) is kept in NSUserDefaults between launches.
+static NSString *const kEQOn = @"eqOn", *const kEQPreamp = @"eqPreamp", *const kEQBands = @"eqBands";
+
+- (void)saveEQ {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSMutableArray *bands = [NSMutableArray arrayWithCapacity:10];
+    for (int b = 0; b < 10; b++) [bands addObject:[NSNumber numberWithFloat:eqView->eq.band_db[b]]];
+    [d setBool:eqView->eq.on forKey:kEQOn];
+    [d setFloat:eqView->eq.preamp_db forKey:kEQPreamp];
+    [d setObject:bands forKey:kEQBands];
+    [d synchronize];   // the app can be killed from the switcher without a callback
+}
+
+- (void)restoreEQ {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSArray *bands = [d arrayForKey:kEQBands];
+    if ([bands count] != 10) return;   // first launch: keep the defaults
+    eqView->eq.on = [d boolForKey:kEQOn];
+    player->eq.enabled = eqView->eq.on;
+    eqView->eq.preamp_db = [d floatForKey:kEQPreamp];
+    eq_set_preamp(&player->eq, eqView->eq.preamp_db);
+    for (int b = 0; b < 10; b++) {
+        eqView->eq.band_db[b] = [[bands objectAtIndex:b] floatValue];
+        eq_set_band(&player->eq, b, eqView->eq.band_db[b]);
+    }
+}
+
 - (void)loadPresets {
     presetCount = 0;
     for (int i = 0; i < eq_builtin_count && presetCount < MAX_PRESETS; i++)
@@ -173,6 +205,7 @@
         eqView->eq.band_db[b] = p->band_db[b];
         eq_set_band(&player->eq, b, p->band_db[b]);
     }
+    [self saveEQ];
     [self refresh];
 }
 
@@ -195,6 +228,7 @@
     mainView->main.eq_on = 1;
     mainView->main.pl_on = 1;
     eqView->eq.on = player->eq.enabled;
+    [self restoreEQ];
 
     table = [[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain] autorelease];
     table.dataSource = self;
@@ -260,6 +294,7 @@
     case SK_EQ_ON:
         eqView->eq.on = !eqView->eq.on;
         player->eq.enabled = eqView->eq.on;
+        [self saveEQ];
         break;
     case SK_EQ_AUTO: eqView->eq.autoload = !eqView->eq.autoload; break;
     case SK_EQ_PRESETS: [self showPresets]; break;
@@ -288,6 +323,8 @@
         eqView->eq.band_db[el - SK_EQ_BAND0] = value;
         eq_set_band(&player->eq, el - SK_EQ_BAND0, value);
     }
+    if (done && (el == SK_EQ_PREAMP || (el >= SK_EQ_BAND0 && el < SK_EQ_BAND0 + 10)))
+        [self saveEQ];
     [self refresh];
 }
 
@@ -326,12 +363,28 @@
 }
 
 - (void)tick {
-    if (strlen(titleBuf) * 5 > 154) mainView->main.marquee_px += 5;
-    [self refresh];
-    if (++ticks % (int)(1 / TICK) == 0) {
-        double dec, eqLoad;
+    skin_main_state *m = &mainView->main;
+    ticks++;
+    // Spectrum: while playing, follow the audio; otherwise let the bars fall to zero.
+    uint8_t target[VIS_BARS];
+    if (!([player isPlaying] && ![player isPaused] && [player spectrum:target]))
+        memset(target, 0, sizeof target);
+    if (memcmp(target, lastTarget, sizeof target) != 0) newSpectra++;
+    memcpy(lastTarget, target, sizeof target);
+    if (!([player isPaused])) vis_step(&vis, target, m->vis, m->vis_peak);
+
+    if (ticks % SLOW == 0) {
+        if (strlen(titleBuf) * 5 > 154) m->marquee_px += 5;
+        [self refresh];   // time, position, title; also redraws
+    } else {
+        [mainView update];   // spectrum only; skipped when nothing changed
+    }
+    if (ticks % (int)(1 / TICK + 0.5) == 0) {
+        double dec, eqLoad, visLoad = [player takeVisLoad];
         [player takeLoadDecode:&dec eq:&eqLoad];
-        NSLog(@"WinPod load decode=%.3f eq=%.3f draw=%.3f", dec, eqLoad, [WPSkinView takeDrawLoad]);
+        NSLog(@"WinPod load decode=%.3f eq=%.3f vis=%.3f draw=%.3f clk=%u new=%d", dec, eqLoad, visLoad,
+              [WPSkinView takeDrawLoad], [player takeClockChanges], newSpectra);
+        newSpectra = 0;
     }
 }
 
