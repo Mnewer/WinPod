@@ -1,0 +1,12 @@
+# SSH to the iPod over USB. Start the tunnel first:  iproxy 2222 22
+# Use with:  ssh -F tools/ssh_config ipod
+Host ipod
+    HostName 127.0.0.1
+    Port 2222
+    User root
+    IdentityFile ~/.ssh/winpod_ipod
+    IdentitiesOnly yes
+    # The iPod's OpenSSH 6.7 predates rsa-sha2 signatures (OpenSSH 7.2).
+    HostKeyAlgorithms +ssh-rsa
+    PubkeyAcceptedAlgorithms +ssh-rsa
+    UserKnownHostsFile ~/.ssh/known_hosts_winpod

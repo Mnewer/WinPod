@@ -1,0 +1,70 @@
+# WinPod: build an iOS 4.2.1 armv6 app on a current Mac.
+# See docs/build-log.md for how each piece was found.
+#
+#   make toolchain   build ld64 (cctools-port) into toolchain/cctools   (once)
+#   make stubs       link stubs from the iPod's dyld cache               (once)
+#   make             build build/WinPod.app
+#   make install     copy to the iPod over USB SSH and refresh the home screen
+#
+# Needs: Xcode (any recent), python3, and toolchain/ios421/dyld_shared_cache_armv6
+# taken from your own iPod2,1 4.2.1 firmware (see docs/build-log.md).
+
+TOOLCHAIN := toolchain
+LD        := $(TOOLCHAIN)/cctools/bin/arm-apple-darwin11-ld
+CACHE     := $(TOOLCHAIN)/ios421/dyld_shared_cache_armv6
+STUBS     := $(TOOLCHAIN)/stubs
+SDK       := $(shell xcrun --sdk iphoneos --show-sdk-path)
+LDID      ?= ldid
+SSH_CFG   := tools/ssh_config
+
+TARGET    := armv6-apple-ios4.2
+# MRC, not ARC: ARC needs the iOS 5 runtime. No selector stubs: they need a newer libobjc.
+CFLAGS    := -target $(TARGET) -isysroot $(SDK) -Os -fno-objc-arc -fno-objc-msgsend-selector-stubs \
+             -Wall -Wno-incompatible-sysroot
+FRAMEWORKS := UIKit Foundation CoreFoundation CoreGraphics QuartzCore AudioToolbox AVFoundation
+STUB_IMAGES := /usr/lib/libSystem.B.dylib /usr/lib/libobjc.A.dylib \
+               $(foreach f,$(FRAMEWORKS),/System/Library/Frameworks/$(f).framework/$(f))
+
+APP       := build/WinPod.app
+SRCS      := $(wildcard src/*.m src/*.c)
+OBJS      := $(patsubst src/%,build/obj/%.o,$(SRCS)) build/obj/start.o
+
+all: $(APP)
+
+$(APP): build/WinPod res/Info.plist
+	mkdir -p $@
+	cp build/WinPod res/Info.plist $@/
+	$(LDID) -S $@/WinPod
+
+build/WinPod: $(OBJS) | $(STUBS)
+	$(LD) -arch armv6 -ios_version_min 4.2 -e start -dead_strip $(OBJS) \
+	  -F$(STUBS)/System/Library/Frameworks $(foreach f,$(FRAMEWORKS),-framework $(f)) \
+	  $(STUBS)/usr/lib/libSystem.B.dylib $(STUBS)/usr/lib/libobjc.A.dylib -o $@
+
+build/obj/%.o: src/%
+	mkdir -p $(dir $@)
+	xcrun clang $(CFLAGS) -c $< -o $@
+
+build/obj/start.o: tools/start.s
+	mkdir -p $(dir $@)
+	xcrun clang -target $(TARGET) -Wno-incompatible-sysroot -c $< -o $@
+
+stubs: $(STUBS)
+$(STUBS): $(CACHE) tools/make_stubs.py tools/dsc_exports.py
+	python3 -I tools/make_stubs.py $(CACHE) $(LD) $(STUBS) $(STUB_IMAGES)
+
+toolchain: $(LD)
+$(LD):
+	git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git $(TOOLCHAIN)/cctools-port
+	cd $(TOOLCHAIN)/cctools-port/cctools && ./configure --prefix=$(abspath $(TOOLCHAIN))/cctools \
+	  --target=arm-apple-darwin11 && $(MAKE) -j4 && $(MAKE) install
+
+# scp -O: the iPod's old sftp-server cannot do the path expansion modern scp needs.
+install: $(APP)
+	scp -O -F $(SSH_CFG) -r $(APP) ipod:/Applications/
+	ssh -F $(SSH_CFG) ipod 'chmod 755 /Applications/WinPod.app/WinPod && su mobile -c uicache'
+
+clean:
+	rm -rf build
+
+.PHONY: all stubs toolchain install clean

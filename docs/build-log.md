@@ -87,7 +87,34 @@ An SDK is headers plus libraries to link against. We got both without an old Xco
 
 Result: a test UIKit app links to `Mach-O executable arm_v6` with LC_UNIXTHREAD and
 loads UIKit, Foundation, CoreFoundation, CoreGraphics, AudioToolbox, libSystem and
-libobjc from the system paths. Not yet run on the device.
+libobjc from the system paths.
+
+## Step 4: install on the iPod
+
+- Apple's installer over USB (`ideviceinstaller install`) refuses a self-signed app:
+  `ApplicationVerificationFailed`. That needs AppSync, which the jailbreak does not add.
+- The Legacy iOS Kit jailbreak already includes OpenSSH 6.7 (launchd starts `sshd` on
+  demand) and `uicache`. No AFC2. No Cydia packages needed.
+- The first SSH connection takes about 10 s while `sshd` makes its host keys.
+- SSH over the cable: `iproxy 2222 22` (from libimobiledevice / Legacy iOS Kit), then
+  `ssh -F tools/ssh_config ipod`. The config adds `+ssh-rsa`, because OpenSSH 6.7
+  predates rsa-sha2.
+- Login key, made by the owner (password `alpine` typed once, by hand):
+
+      ssh-keygen -t ed25519 -f ~/.ssh/winpod_ipod -N "" -C winpod
+      ssh -F tools/ssh_config -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=no ipod \
+        'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' \
+        < ~/.ssh/winpod_ipod.pub
+
+- Keep the `alpine` password but make it useless over the network: append
+  `PasswordAuthentication no` and `ChallengeResponseAuthentication no` to
+  `/etc/ssh/sshd_config`. A password attempt now gets `Permission denied (publickey)`.
+- Copy with `scp -O`: the old sftp-server cannot do the path expansion of modern scp
+  ("path canonicalization failed").
+- Sign with `ldid -S` (placeholder signature; the jailbroken kernel accepts it), copy to
+  `/Applications/`, run `su mobile -c uicache`. The icon appears.
+
+**Result: the test app runs on the iPod (2026-12-18).** `make && make install` does it all.
 
 ## Licence note
 

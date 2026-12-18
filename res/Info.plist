@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>WinPod</string>
+<key>CFBundleIdentifier</key><string>com.jocodes.winpod</string>
+<key>CFBundleName</key><string>WinPod</string>
+<key>CFBundleDisplayName</key><string>WinPod</string>
+<key>CFBundleVersion</key><string>0.1</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>MinimumOSVersion</key><string>4.2</string>
+</dict></plist>
