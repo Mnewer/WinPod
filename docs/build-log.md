@@ -143,7 +143,7 @@ second.
 | 320 kbps, 44.1 kHz, EQ off | 3–4 % | 0 % | 4 % |
 | 320 kbps, 44.1 kHz, all 10 bands moved | 4 % | 12 % | 16 % |
 
-No crash and no audible dropout. There is enough room left for skin drawing.
+No crash in the log. Dropouts were not checked by ear. About 84 % of the CPU is left for skin drawing.
 
 ## Step 6: private Winamp assets
 
