@@ -33,7 +33,11 @@ static double ticksToSeconds(uint64_t t) {
     volatile SInt64 framesRead;
     volatile BOOL atEnd;
     BOOL playing, paused;
-    unsigned generation;  // bumped by playFile:/stop so a stale end-of-file is ignored
+    unsigned generation;  // bumped by playFile:/stop/seekTo: so a stale end-of-file is ignored
+    Float64 srcRate;
+    int kbps, khz, channels;
+    float volume;
+    volatile float gainL, gainR;  // balance, applied on the audio thread
     // Load accounting, written on the audio thread.
     volatile uint64_t decodeTicks, eqTicks;
     volatile SInt64 loadFrames;
@@ -53,6 +57,8 @@ static double ticksToSeconds(uint64_t t) {
 - (id)init {
     if ((self = [super init])) {
         eq_init(&eq, RATE);
+        volume = 1;
+        gainL = gainR = 1;
     }
     return self;
 }
@@ -79,6 +85,21 @@ static double ticksToSeconds(uint64_t t) {
     size = sizeof(srcFrames);
     ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileLengthFrames, &size, &srcFrames);
     totalFrames = src.mSampleRate > 0 ? (SInt64)(srcFrames * RATE / src.mSampleRate) : 0;
+    srcRate = src.mSampleRate;
+    khz = (int)(src.mSampleRate / 1000 + 0.5);
+    channels = (int)src.mChannelsPerFrame;
+    unsigned long long bytes = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL] fileSize];
+    // The bit rate the file declares (320 for a 320 kbps MP3). The size-based average
+    // counts ID3 tags and cover art too, which showed 322: only a fallback.
+    AudioFileID af = NULL;
+    UInt32 bitRate = 0;
+    size = sizeof(af);
+    if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioFile, &size, &af) == noErr && af) {
+        size = sizeof(bitRate);
+        if (AudioFileGetProperty(af, kAudioFilePropertyBitRate, &size, &bitRate) != noErr) bitRate = 0;
+    }
+    if (bitRate > 0) kbps = (int)((bitRate + 500) / 1000);
+    else kbps = totalFrames > 0 ? (int)(bytes * 8 / (totalFrames / RATE) / 1000 + 0.5) : 0;
 
     // The client format makes ExtAudioFile decode, resample and up-mix for us.
     AudioStreamBasicDescription pcm;
@@ -97,6 +118,7 @@ static double ticksToSeconds(uint64_t t) {
         return NO;
     }
 
+    AudioQueueSetParameter(queue, kAudioQueueParam_Volume, volume);
     framesRead = 0;
     atEnd = NO;
     eq_reset_state(&eq);
@@ -139,6 +161,14 @@ static double ticksToSeconds(uint64_t t) {
         return;
     }
     eq_process_s16(&eq, (int16_t *)buf->mAudioData, (int)frames);
+    float gl = gainL, gr = gainR;
+    if (gl != 1 || gr != 1) {
+        int16_t *s = (int16_t *)buf->mAudioData;
+        for (UInt32 i = 0; i < frames; i++) {
+            s[2 * i] = (int16_t)(s[2 * i] * gl);
+            s[2 * i + 1] = (int16_t)(s[2 * i + 1] * gr);
+        }
+    }
     uint64_t t2 = mach_absolute_time();
 
     decodeTicks += t1 - t0;
@@ -184,6 +214,39 @@ static double ticksToSeconds(uint64_t t) {
     }
     playing = paused = NO;
 }
+
+- (void)seekTo:(double)seconds {
+    if (!playing || !file) return;
+    double len = totalFrames / RATE;
+    if (seconds < 0) seconds = 0;
+    if (seconds > len - 0.5) seconds = len > 0.5 ? len - 0.5 : 0;
+    generation++;   // ignore an end-of-file report from before the seek
+    atEnd = YES;    // fill: enqueues nothing while the queue is flushed
+    AudioQueueStop(queue, true);
+    // ExtAudioFileSeek counts frames at the file's own sample rate, not the client rate.
+    ExtAudioFileSeek(file, (SInt64)(seconds * srcRate));
+    framesRead = (SInt64)(seconds * RATE);
+    atEnd = NO;
+    eq_reset_state(&eq);
+    for (int i = 0; i < BUFFERS; i++) [self fill:buffers[i]];
+    if (!paused) AudioQueueStart(queue, NULL);
+}
+
+- (void)setVolume:(float)v {
+    volume = v < 0 ? 0 : v > 1 ? 1 : v;
+    if (queue) AudioQueueSetParameter(queue, kAudioQueueParam_Volume, volume);
+}
+
+- (void)setBalance:(float)b {
+    if (b < -1) b = -1;
+    if (b > 1) b = 1;
+    gainL = b > 0 ? 1 - b : 1;
+    gainR = b < 0 ? 1 + b : 1;
+}
+
+- (int)kbps { return file ? kbps : 0; }
+- (int)khz { return file ? khz : 0; }
+- (int)channels { return file ? channels : 0; }
 
 - (BOOL)isPlaying { return playing; }
 - (BOOL)isPaused { return paused; }

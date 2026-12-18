@@ -13,4 +13,5 @@
 <key>MinimumOSVersion</key><string>4.2</string>
 <key>CFBundleIconFile</key><string>Icon.png</string>
 <key>UIPrerenderedIcon</key><true/>
+<key>UIStatusBarHidden</key><true/>
 </dict></plist>

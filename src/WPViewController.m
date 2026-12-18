@@ -1,26 +1,49 @@
 #import "WPViewController.h"
 #import "WPPlayer.h"
+#include <stdlib.h>
+#include "eq_presets.h"
 
 // Under the media partition, so MP3s can be added over plain AFC (no SSH needed).
 #define MUSIC_DIR @"/var/mobile/Media/WinPod"
-// Played at launch and always first in the list. User-supplied; not in the repo.
+// Played once at launch, never in the playlist. The build copies private/demo.mp3 into
+// the app as intro.mp3; a file of that name in the music folder also works. Not in the repo.
 #define INTRO_FILE @"intro.mp3"
+// Winamp EQ presets (.eqf, .q1) the user copies here; they join the built-in ones.
+#define EQ_DIR @"/var/mobile/Media/WinPod/EQ"
+#define MAX_PRESETS 64
+// A classic skin, unpacked: the .bmp files of a .wsz in one folder. User-supplied.
+#define SKIN_DIR @"/var/mobile/Media/WinPod/Skin"
+// The marquee moves 5 px (one character) per tick.
+#define TICK 0.25
 
 @implementation WPViewController {
     WPPlayer *player;
     NSArray *tracks;  // full paths
     NSInteger current;
-    UILabel *titleLabel, *timeLabel, *loadLabel;
-    UIButton *playButton;
-    UISwitch *eqSwitch;
+    skin_t skin;
+    BOOL haveSkin;
+    WPSkinView *mainView, *eqView;
     UITableView *table;
+    UILabel *note;
     NSTimer *timer;
+    int ticks;
+    BOOL seeking;
+    BOOL introPlaying;
+    char titleBuf[256];
+    eq_preset presets[MAX_PRESETS];
+    int presetCount;
 }
 
 - (id)init {
     if ((self = [super init])) {
         player = [[WPPlayer alloc] init];
         current = -1;
+        haveSkin = skin_load_dir(&skin, [SKIN_DIR fileSystemRepresentation]) > 0;
+        // Debug: create the folder Media/WinPod/debug to get PNG snapshots of the skin.
+        NSString *dbg = [MUSIC_DIR stringByAppendingPathComponent:@"debug"];
+        BOOL isDir = NO;
+        if ([[NSFileManager defaultManager] fileExistsAtPath:dbg isDirectory:&isDir] && isDir)
+            [WPSkinView setSnapshotDir:dbg];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(trackFinished:)
                                                      name:WPPlayerTrackFinished object:player];
     }
@@ -32,6 +55,7 @@
     [timer invalidate];
     [player release];
     [tracks release];
+    skin_free(&skin);
     [super dealloc];
 }
 
@@ -47,13 +71,16 @@
         NSString *ext = [[n pathExtension] lowercaseString];
         if (![ext isEqualToString:@"mp3"] && ![ext isEqualToString:@"m4a"] && ![ext isEqualToString:@"wav"])
             continue;
-        NSString *p = [MUSIC_DIR stringByAppendingPathComponent:n];
-        if ([[n lowercaseString] isEqualToString:INTRO_FILE]) [paths insertObject:p atIndex:0];
-        else [paths addObject:p];
+        if ([[n lowercaseString] isEqualToString:INTRO_FILE]) continue;
+        [paths addObject:[MUSIC_DIR stringByAppendingPathComponent:n]];
     }
     [tracks release];
     tracks = [paths copy];
     [table reloadData];
+}
+
+- (NSString *)trackName:(NSInteger)i {
+    return [[[tracks objectAtIndex:i] lastPathComponent] stringByDeletingPathExtension];
 }
 
 - (void)playIndex:(NSInteger)i {
@@ -64,158 +91,248 @@
         return;
     }
     current = i;
-    if (![player playFile:[tracks objectAtIndex:i]])
-        titleLabel.text = @"Cannot play this file";
+    introPlaying = NO;
+    if (![player playFile:[tracks objectAtIndex:i]]) NSLog(@"WinPod cannot play track %d", (int)i);
     [table selectRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0] animated:YES
-                 scrollPosition:UITableViewScrollPositionNone];
+                 scrollPosition:UITableViewScrollPositionMiddle];
+    mainView->main.marquee_px = 0;
     [self refresh];
 }
 
 - (void)playIntroIfPresent {
-    if ([tracks count] && [[[[tracks objectAtIndex:0] lastPathComponent] lowercaseString] isEqualToString:INTRO_FILE])
-        [self playIndex:0];
+    NSString *p = [[NSBundle mainBundle] pathForResource:@"intro" ofType:@"mp3"];
+    if (!p) p = [MUSIC_DIR stringByAppendingPathComponent:INTRO_FILE];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:p]) return;
+    introPlaying = [player playFile:p];
+    mainView->main.marquee_px = 0;
+    [self refresh];
+}
+
+// Next (dir 1) or previous (dir -1) track under the shuffle and repeat switches.
+- (NSInteger)step:(NSInteger)dir {
+    NSInteger n = [tracks count];
+    if (n == 0) return -1;
+    if (mainView->main.shuffle && n > 1) {
+        NSInteger r = arc4random() % (n - 1);
+        return (current >= 0 && r >= current) ? r + 1 : r;   // any track but the current one
+    }
+    NSInteger i = current + dir;
+    if (mainView->main.repeat) i = (i + n) % n;
+    return i < 0 ? 0 : i;
 }
 
 - (void)trackFinished:(NSNotification *)n {
-    [self playIndex:current + 1];
+    if (introPlaying) {   // the intro stands alone: stop, and wait for Play
+        introPlaying = NO;
+        [self refresh];
+        return;
+    }
+    [self playIndex:[self step:1]];
+}
+
+#pragma mark - EQ presets
+
+- (void)loadPresets {
+    presetCount = 0;
+    for (int i = 0; i < eq_builtin_count && presetCount < MAX_PRESETS; i++)
+        presets[presetCount++] = eq_builtin_presets[i];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [[fm contentsOfDirectoryAtPath:EQ_DIR error:NULL]
+                      sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    for (NSString *n in names) {
+        NSString *ext = [[n pathExtension] lowercaseString];
+        if (![ext isEqualToString:@"eqf"] && ![ext isEqualToString:@"q1"]) continue;
+        NSData *d = [NSData dataWithContentsOfFile:[EQ_DIR stringByAppendingPathComponent:n]];
+        int got = eq_presets_parse([d bytes], [d length], presets + presetCount, MAX_PRESETS - presetCount);
+        if (got < 0) { NSLog(@"WinPod: not a Winamp EQ file: %@", n); continue; }
+        // An .eqf often stores an empty or generic name: use the file name for a single preset.
+        if (got == 1 && [ext isEqualToString:@"eqf"])
+            strlcpy(presets[presetCount].name, [[n stringByDeletingPathExtension] UTF8String],
+                    sizeof presets[presetCount].name);
+        presetCount += got;
+    }
+}
+
+- (void)showPresets {
+    [self loadPresets];   // read the EQ folder again, so new files show without a restart
+    UIActionSheet *sheet = [[[UIActionSheet alloc] initWithTitle:@"EQ presets" delegate:self
+                                               cancelButtonTitle:nil destructiveButtonTitle:nil
+                                               otherButtonTitles:nil] autorelease];
+    for (int i = 0; i < presetCount; i++)
+        [sheet addButtonWithTitle:[NSString stringWithUTF8String:presets[i].name] ?: @"?"];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Cancel"];
+    [sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)i {
+    if (i < 0 || i >= presetCount) return;
+    const eq_preset *p = &presets[i];
+    eqView->eq.preamp_db = p->preamp_db;
+    eq_set_preamp(&player->eq, p->preamp_db);
+    for (int b = 0; b < 10; b++) {
+        eqView->eq.band_db[b] = p->band_db[b];
+        eq_set_band(&player->eq, b, p->band_db[b]);
+    }
+    [self refresh];
 }
 
 #pragma mark - View
 
-- (UIButton *)button:(NSString *)title x:(CGFloat)x action:(SEL)sel {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    b.frame = CGRectMake(x, 74, 72, 34);
-    [b setTitle:title forState:UIControlStateNormal];
-    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:b];
-    return b;
-}
-
-- (UILabel *)label:(CGRect)r size:(CGFloat)size {
-    UILabel *l = [[[UILabel alloc] initWithFrame:r] autorelease];
-    l.font = [UIFont systemFontOfSize:size];
-    l.backgroundColor = [UIColor clearColor];
-    [self.view addSubview:l];
-    return l;
-}
-
 - (void)loadView {
-    // 320 x 460: the iPod touch 2G screen below the status bar.
-    self.view = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 460)] autorelease];
-    self.view.backgroundColor = [UIColor whiteColor];
+    self.view = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 480)] autorelease];
+    self.view.backgroundColor = [UIColor blackColor];
 
-    titleLabel = [self label:CGRectMake(8, 4, 304, 22) size:16];
-    timeLabel = [self label:CGRectMake(8, 26, 304, 20) size:14];
-    loadLabel = [self label:CGRectMake(8, 46, 304, 20) size:12];
-    loadLabel.textColor = [UIColor darkGrayColor];
+    // 320 / 275: the skin fills the screen width. Not a whole number, so some pixel
+    // columns are doubled; nearest-neighbour keeps them sharp.
+    CGFloat k = 320.0f / SKIN_W;
+    mainView = [[[WPSkinView alloc] initWithSkin:&skin eq:NO scale:k] autorelease];
+    eqView = [[[WPSkinView alloc] initWithSkin:&skin eq:YES scale:k] autorelease];
+    mainView.delegate = self;
+    eqView.delegate = self;
+    mainView.center = CGPointMake(160, SKIN_H * k / 2);
+    eqView.center = CGPointMake(160, SKIN_H * k * 1.5f);
+    mainView->main.volume = 1;
+    mainView->main.eq_on = 1;
+    mainView->main.pl_on = 1;
+    eqView->eq.on = player->eq.enabled;
 
-    [self button:@"|<" x:4 action:@selector(prev)];
-    playButton = [self button:@"Play" x:82 action:@selector(playPause)];
-    [self button:@"Stop" x:160 action:@selector(stopPressed)];
-    [self button:@">|" x:238 action:@selector(next)];
-
-    UILabel *eqLabel = [self label:CGRectMake(8, 116, 60, 27) size:14];
-    eqLabel.text = @"EQ";
-    eqSwitch = [[[UISwitch alloc] initWithFrame:CGRectMake(40, 116, 94, 27)] autorelease];
-    eqSwitch.on = YES;
-    [eqSwitch addTarget:self action:@selector(eqToggled) forControlEvents:UIControlEventValueChanged];
-    [self.view addSubview:eqSwitch];
-    UIButton *reset = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    reset.frame = CGRectMake(238, 116, 72, 27);
-    [reset setTitle:@"Flat" forState:UIControlStateNormal];
-    [reset addTarget:self action:@selector(flat) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:reset];
-
-    // Slider 0 is the preamp, 1..10 the bands. Vertical sliders: rotate a UISlider.
-    static NSString *names[11] = { @"Pre", @"60", @"170", @"310", @"600", @"1K", @"3K", @"6K", @"12K", @"14K", @"16K" };
-    for (int i = 0; i < 11; i++) {
-        CGFloat cx = 15 + i * 29;
-        UISlider *s = [[[UISlider alloc] initWithFrame:CGRectMake(0, 0, 110, 23)] autorelease];
-        s.transform = CGAffineTransformMakeRotation(-M_PI_2);
-        s.center = CGPointMake(cx, 210);
-        s.minimumValue = -EQ_MAX_DB;
-        s.maximumValue = EQ_MAX_DB;
-        s.value = 0;
-        s.tag = 100 + i;
-        [s addTarget:self action:@selector(sliderMoved:) forControlEvents:UIControlEventValueChanged];
-        [self.view addSubview:s];
-        UILabel *l = [self label:CGRectMake(cx - 15, 266, 30, 14) size:10];
-        l.textAlignment = NSTextAlignmentCenter;
-        l.text = names[i];
-    }
-
-    table = [[[UITableView alloc] initWithFrame:CGRectMake(0, 284, 320, 176) style:UITableViewStylePlain] autorelease];
+    table = [[[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain] autorelease];
     table.dataSource = self;
     table.delegate = self;
-    table.rowHeight = 34;
+    table.rowHeight = 26;
+    table.backgroundColor = [UIColor blackColor];
+    table.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self.view addSubview:table];
+
+    if (haveSkin) {
+        [self.view addSubview:mainView];
+        [self.view addSubview:eqView];
+    } else {
+        note = [[[UILabel alloc] initWithFrame:CGRectMake(10, 10, 300, 100)] autorelease];
+        note.numberOfLines = 0;
+        note.font = [UIFont systemFontOfSize:14];
+        note.textColor = [UIColor greenColor];
+        note.backgroundColor = [UIColor blackColor];
+        note.text = @"No skin found. Unzip a classic Winamp .wsz skin and copy its files to "
+                    @"Media/WinPod/Skin, then start WinPod again.";
+        [self.view addSubview:note];
+    }
+    [self layout];
+}
+
+- (void)layout {
+    CGFloat h = floorf(SKIN_H * 320.0f / SKIN_W);
+    CGFloat y = haveSkin ? h : 120;
+    eqView.hidden = !mainView->main.eq_on;
+    if (haveSkin && mainView->main.eq_on) y += h;
+    table.frame = CGRectMake(0, y, 320, 480 - y);
+    table.hidden = haveSkin && !mainView->main.pl_on;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self loadTracks];
-    timer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(tick)
+    timer = [NSTimer scheduledTimerWithTimeInterval:TICK target:self selector:@selector(tick)
                                            userInfo:nil repeats:YES];
     [self refresh];
 }
 
-#pragma mark - Actions
+#pragma mark - Skin actions
 
-- (void)prev { [self playIndex:current > 0 ? current - 1 : 0]; }
-- (void)next { [self playIndex:current + 1]; }
-- (void)stopPressed { [player stop]; [self refresh]; }
-
-- (void)playPause {
-    if (![player isPlaying]) [self playIndex:current >= 0 ? current : 0];
-    else if ([player isPaused]) [player resume];
-    else [player pause];
+- (void)skinView:(WPSkinView *)v tapped:(int)el {
+    skin_main_state *m = &mainView->main;
+    switch (el) {
+    case SK_PREV: [self playIndex:[self step:-1]]; break;
+    case SK_NEXT: [self playIndex:[self step:1]]; break;
+    case SK_PLAY:
+        if ([player isPaused]) [player resume];
+        else [self playIndex:current >= 0 ? current : 0];   // Winamp restarts a playing track
+        break;
+    case SK_PAUSE:
+        if ([player isPaused]) [player resume]; else [player pause];
+        break;
+    case SK_STOP: [player stop]; break;
+    case SK_EJECT: [self loadTracks]; break;   // no file dialog: re-read the music folder
+    case SK_SHUFFLE: m->shuffle = !m->shuffle; break;
+    case SK_REPEAT: m->repeat = !m->repeat; break;
+    case SK_EQBTN: m->eq_on = !m->eq_on; [self layout]; break;
+    case SK_PLBTN: m->pl_on = !m->pl_on; [self layout]; break;
+    case SK_EQ_ON:
+        eqView->eq.on = !eqView->eq.on;
+        player->eq.enabled = eqView->eq.on;
+        break;
+    case SK_EQ_AUTO: eqView->eq.autoload = !eqView->eq.autoload; break;
+    case SK_EQ_PRESETS: [self showPresets]; break;
+    }
     [self refresh];
 }
 
-- (void)eqToggled { player->eq.enabled = eqSwitch.on; }
-
-- (void)sliderMoved:(UISlider *)s {
-    int i = (int)s.tag - 100;
-    if (i == 0) eq_set_preamp(&player->eq, s.value);
-    else eq_set_band(&player->eq, i - 1, s.value);
-}
-
-- (void)flat {
-    for (int i = 0; i < 11; i++) {
-        UISlider *s = (UISlider *)[self.view viewWithTag:100 + i];
-        s.value = 0;
-        [self sliderMoved:s];
+- (void)skinView:(WPSkinView *)v slider:(int)el value:(float)value done:(BOOL)done {
+    skin_main_state *m = &mainView->main;
+    if (el == SK_POS) {
+        // The thumb follows the finger; the seek happens once, on release.
+        seeking = !done;
+        m->position = value;
+        if (done) [player seekTo:value * [player duration]];
+    } else if (el == SK_VOL) {
+        m->volume = value;
+        [player setVolume:value];
+    } else if (el == SK_BAL) {
+        if (fabsf(value) < 0.08f) value = 0;   // snap to centre
+        m->balance = value;
+        [player setBalance:value];
+    } else if (el == SK_EQ_PREAMP) {
+        eqView->eq.preamp_db = value;
+        eq_set_preamp(&player->eq, value);
+    } else if (el >= SK_EQ_BAND0 && el < SK_EQ_BAND0 + 10) {
+        eqView->eq.band_db[el - SK_EQ_BAND0] = value;
+        eq_set_band(&player->eq, el - SK_EQ_BAND0, value);
     }
+    [self refresh];
 }
 
 #pragma mark - Display
 
-static NSString *mmss(double t) {
-    int s = (int)t;
-    return [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
-}
-
 - (void)refresh {
-    if (current >= 0 && current < (NSInteger)[tracks count])
-        titleLabel.text = [[[tracks objectAtIndex:current] lastPathComponent] stringByDeletingPathExtension];
-    else
-        titleLabel.text = [tracks count] ? @"WinPod" : @"No music in /var/mobile/Media/WinPod";
-    timeLabel.text = [player isPlaying]
-        ? [NSString stringWithFormat:@"%@ / %@%@", mmss([player currentTime]), mmss([player duration]),
-           [player isPaused] ? @"  (paused)" : @""]
-        : @"Stopped";
-    [playButton setTitle:([player isPlaying] && ![player isPaused]) ? @"Pause" : @"Play"
-                forState:UIControlStateNormal];
+    skin_main_state *m = &mainView->main;
+    BOOL on = [player isPlaying];
+    m->play_state = !on ? SK_STOPPED : [player isPaused] ? SK_PAUSED : SK_PLAYING;
+    m->seconds = (int)[player currentTime];
+    double len = [player duration];
+    if (on && !seeking) m->position = len > 0 ? [player currentTime] / len : 0;
+    m->kbps = [player kbps];
+    m->khz = [player khz];
+    m->channels = [player channels];
+
+    NSString *t;
+    if (introPlaying) {
+        t = @"Winamp intro";
+    } else if (current >= 0 && current < (NSInteger)[tracks count]) {
+        int s = (int)len;
+        t = [NSString stringWithFormat:@"%d. %@ (%d:%02d)", (int)current + 1, [self trackName:current], s / 60, s % 60];
+    } else {
+        t = [tracks count] ? @"WinPod" : @"No music in Media/WinPod";
+    }
+    if ([t length] * 5 > 154) t = [t stringByAppendingString:@"  ***  "];   // gap between laps
+    // Latin-1, so the skin font can show Å Ö Ä; characters outside Latin-1 become '?'.
+    NSData *d = [t dataUsingEncoding:NSISOLatin1StringEncoding allowLossyConversion:YES];
+    size_t n = MIN([d length], sizeof titleBuf - 1);
+    memcpy(titleBuf, [d bytes], n);
+    titleBuf[n] = 0;
+    m->title = titleBuf;
+
+    [mainView update];
+    if (!eqView.hidden) [eqView update];
 }
 
 - (void)tick {
-    double dec, eqLoad;
-    [player takeLoadDecode:&dec eq:&eqLoad];
-    // Share of one second of audio spent on the CPU. Above ~70 % the queue will starve.
-    loadLabel.text = [NSString stringWithFormat:@"CPU per audio second: decode %.0f%%  EQ %.0f%%",
-                      dec * 100, eqLoad * 100];
-    NSLog(@"WinPod load decode=%.3f eq=%.3f", dec, eqLoad);
+    if (strlen(titleBuf) * 5 > 154) mainView->main.marquee_px += 5;
     [self refresh];
+    if (++ticks % (int)(1 / TICK) == 0) {
+        double dec, eqLoad;
+        [player takeLoadDecode:&dec eq:&eqLoad];
+        NSLog(@"WinPod load decode=%.3f eq=%.3f draw=%.3f", dec, eqLoad, [WPSkinView takeDrawLoad]);
+    }
 }
 
 #pragma mark - Table
@@ -226,11 +343,22 @@ static NSString *mmss(double t) {
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"t"];
-    if (!c) c = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"t"] autorelease];
-    c.textLabel.font = [UIFont systemFontOfSize:14];
-    c.textLabel.text = [NSString stringWithFormat:@"%d. %@", (int)ip.row + 1,
-                        [[[tracks objectAtIndex:ip.row] lastPathComponent] stringByDeletingPathExtension]];
+    if (!c) {
+        c = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"t"] autorelease];
+        c.textLabel.font = [UIFont fontWithName:@"Arial" size:13];
+        c.textLabel.textColor = [UIColor greenColor];
+        c.textLabel.highlightedTextColor = [UIColor whiteColor];
+        c.textLabel.backgroundColor = [UIColor clearColor];
+        UIView *sel = [[[UIView alloc] init] autorelease];
+        sel.backgroundColor = [UIColor colorWithRed:0 green:0 blue:0.78f alpha:1];
+        c.selectedBackgroundView = sel;
+    }
+    c.textLabel.text = [NSString stringWithFormat:@"%d. %@", (int)ip.row + 1, [self trackName:ip.row]];
     return c;
+}
+
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)c forRowAtIndexPath:(NSIndexPath *)ip {
+    c.backgroundColor = [UIColor blackColor];
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {

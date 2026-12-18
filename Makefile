@@ -32,12 +32,14 @@ OBJS      := $(patsubst src/%,build/obj/%.o,$(SRCS)) build/obj/start.o
 
 all: $(APP)
 
-# Icon.png (57x57) is not in the repo: it is the Winamp icon, which may not be
-# redistributed. Put your own in private/Icon.png; without it iOS shows a blank icon.
-$(APP): build/WinPod res/Info.plist $(wildcard private/Icon.png)
+# private/ is git-ignored: Winamp assets may not be redistributed. Optional files:
+#   private/Icon.png  57x57 app icon (without it iOS shows a blank icon)
+#   private/demo.mp3  intro played once at launch, copied into the app as intro.mp3
+$(APP): build/WinPod res/Info.plist $(wildcard private/Icon.png private/demo.mp3)
 	mkdir -p $@
 	cp build/WinPod res/Info.plist $@/
 	if [ -f private/Icon.png ]; then cp private/Icon.png $@/Icon.png; fi
+	if [ -f private/demo.mp3 ]; then cp private/demo.mp3 $@/intro.mp3; fi
 	$(LDID) -S $@/WinPod
 
 build/WinPod: $(OBJS) | $(STUBS)
@@ -68,7 +70,20 @@ install: $(APP)
 	scp -O -F $(SSH_CFG) -r $(APP) ipod:/Applications/
 	ssh -F $(SSH_CFG) ipod 'chmod 755 /Applications/WinPod.app/WinPod && su mobile -c uicache'
 
+# Host checks on the Mac: EQ and preset tests, and a PNG of the skin windows.
+HOSTCC := xcrun clang -O2 -Wall
+HOSTFW := -framework CoreGraphics -framework ImageIO -framework CoreFoundation
+SKIN   ?= private/skins/base
+test:
+	mkdir -p build
+	$(HOSTCC) tests/eq_test.c src/eq.c -o build/eq_test && build/eq_test
+	$(HOSTCC) tests/eq_presets_test.c src/eq_presets.c -o build/eq_presets_test && build/eq_presets_test
+preview:
+	mkdir -p build
+	$(HOSTCC) tools/skin_preview.c src/skin.c src/bmp.c $(HOSTFW) -o build/skin_preview
+	build/skin_preview $(SKIN) build/preview.png
+
 clean:
 	rm -rf build
 
-.PHONY: all stubs toolchain install clean
+.PHONY: all stubs toolchain install test preview clean

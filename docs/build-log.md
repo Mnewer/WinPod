@@ -150,10 +150,48 @@ No crash in the log. Dropouts were not checked by ear. About 84 % of the CPU is 
 These are kept in the git-ignored `private/` folder and are never committed. The build
 uses them only when they are there:
 
-- `private/demo.mp3`: the Winamp intro (`Src/Winamp/demo.mp3` in the Winamp source),
-  copied to the device as `WinPod/intro.mp3`. The app plays it first at launch.
+- `private/demo.mp3`: the Winamp intro (`Src/Winamp/demo.mp3` in the Winamp source).
+  The build copies it into the app as `intro.mp3`. It plays once at launch and is not in
+  the playlist; then the player stops and waits for Play.
 - `private/Icon.png`: the Winamp icon (`Src/Winamp/resource/WinampIcon.ico`), converted
   with `sips -s format png`, then `sips -z 57 57`. `UIPrerenderedIcon` turns off the gloss.
+
+- `private/skins/base/`: the 13 classic skin bitmaps from `Src/Winamp/resource/`
+  (MAIN.BMP, CBUTTONS.BMP, titlebar.bmp, Eqmain.bmp ...). Copied to the device folder
+  `WinPod/Skin/` with `afcclient -- put`.
+
+## Step 7: classic skin
+
+- `src/bmp.c` decodes the skin BMPs: 1/4/8/24/32 bit, RLE8, RLE4. Most base skin files
+  are RLE8. Checked with `tools/bmp2png.c`, which compares every pixel with macOS
+  ImageIO: all 13 base files match. Two files (text.bmp, BALANCE.BMP) have RLE rows
+  shorter than the width; those pixels take palette colour 0, as in ImageIO.
+- `src/skin.c` draws the main and EQ windows (275 x 116 each) into an RGBA buffer and
+  hit-tests touches. Sprite positions are the classic skin format; the tables are in
+  the file. `make preview` draws test states to `build/preview.png` on the Mac.
+- On the iPod (`src/WPSkinView.m`) each window is a view whose layer holds the 275 x 116
+  frame, scaled by 320/275 with nearest-neighbour filtering. Status bar hidden.
+- Controls: transport, position seek, volume, balance (in the sample loop), shuffle,
+  repeat, EQ and PL toggles. Eject re-reads the music folder. EQ sliders take the whole
+  18 px column as touch area.
+- EQ presets (`src/eq_presets.c`): 9 own presets, plus Winamp `.eqf` / `.q1` files from
+  `WinPod/EQ/`. The format comes from Winamp's `Eq.cpp`: 31-byte signature, then per
+  preset a 257-byte name, 10 band bytes and a preamp byte; byte 0 is +12 dB, 63 is
+  -12 dB. `make test` runs 11 checks; a copy with the direction reversed fails 3.
+- kbps comes from `kAudioFilePropertyBitRate`. The size-based average counted ID3 tags
+  and cover art and showed 322 for a 320 kbps file.
+- Debug: if the folder `WinPod/debug` exists, the app writes `main.png` and `eq.png`
+  there every 2 s. Copy them back with `scp -O` to see the real device screen.
+
+### Draw cost on the iPod (2026-12-18)
+
+| Version | Idle | Playing | Dragging a slider |
+|---------|------|---------|-------------------|
+| One CoreGraphics draw per sprite, redraw every 0.25 s | 16–19 % | ~25 % | up to 86 % |
+| Pixel copies in C, redraw only on change | 0 % | ~1 % | up to 15 % |
+
+A first version wrote the next frame into the pixels the layer was still showing;
+each frame now gets its own copy.
 
 ## Licence note
 

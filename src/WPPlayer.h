@@ -18,6 +18,13 @@ extern NSString *const WPPlayerTrackFinished;  // posted on the main thread at e
 - (BOOL)isPaused;
 - (double)currentTime;  // seconds
 - (double)duration;     // seconds
+- (void)seekTo:(double)seconds;
+- (void)setVolume:(float)v;   // 0..1
+- (void)setBalance:(float)b;  // -1 left .. 1 right
+// Source file facts for the skin display, valid while a file is open.
+- (int)kbps;       // average, from file size and length
+- (int)khz;
+- (int)channels;
 // Share of real time spent decoding and equalizing since the last call, 0..1.
 // 0.25 means one second of audio took 0.25 s of CPU.
 - (void)takeLoadDecode:(double *)decode eq:(double *)eqLoad;
