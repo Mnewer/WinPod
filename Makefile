@@ -5,6 +5,8 @@
 #   make stubs       link stubs from the iPod's dyld cache               (once)
 #   make             build build/WinPod.app
 #   make install     copy to the iPod over USB SSH and refresh the home screen
+#   make kiosk       build the SpringBoard tweak that keeps WinPod in front
+#   make install-kiosk  copy it to the iPod and restart SpringBoard (needs MobileSubstrate)
 #
 # Needs: Xcode (any recent), python3, and toolchain/ios421/dyld_shared_cache_armv6
 # taken from your own iPod2,1 4.2.1 firmware (see docs/build-log.md).
@@ -70,6 +72,24 @@ install: $(APP)
 	scp -O -F $(SSH_CFG) -r $(APP) ipod:/Applications/
 	ssh -F $(SSH_CFG) ipod 'chmod 755 /Applications/WinPod.app/WinPod && su mobile -c uicache'
 
+# Kiosk tweak: a dylib MobileSubstrate loads into SpringBoard. Hooks use the ObjC runtime,
+# so it links only Foundation, CoreFoundation, libobjc and libSystem, not CydiaSubstrate.
+KIOSK     := build/WinPodKiosk.dylib
+KIOSK_DIR := /Library/MobileSubstrate/DynamicLibraries
+kiosk: $(KIOSK)
+$(KIOSK): kiosk/WinPodKiosk.m | $(STUBS)
+	mkdir -p build/obj
+	xcrun clang $(CFLAGS) -c $< -o build/obj/WinPodKiosk.o
+	$(LD) -arch armv6 -ios_version_min 4.2 -dylib -install_name $(KIOSK_DIR)/WinPodKiosk.dylib \
+	  build/obj/WinPodKiosk.o -F$(STUBS)/System/Library/Frameworks -framework Foundation -framework CoreFoundation \
+	  $(STUBS)/usr/lib/libSystem.B.dylib $(STUBS)/usr/lib/libobjc.A.dylib -o $@
+	$(LDID) -S $@
+
+# Kill switch: ssh ipod touch /var/mobile/Media/WinPod/kiosk-off  (no respring needed)
+install-kiosk: $(KIOSK)
+	scp -O -F $(SSH_CFG) $(KIOSK) kiosk/WinPodKiosk.plist ipod:$(KIOSK_DIR)/
+	ssh -F $(SSH_CFG) ipod 'chmod 755 $(KIOSK_DIR)/WinPodKiosk.dylib && killall SpringBoard'
+
 # Host checks on the Mac: EQ and preset tests, and a PNG of the skin windows.
 HOSTCC := xcrun clang -O2 -Wall
 HOSTFW := -framework CoreGraphics -framework ImageIO -framework CoreFoundation
@@ -87,4 +107,4 @@ preview:
 clean:
 	rm -rf build
 
-.PHONY: all stubs toolchain install test preview clean
+.PHONY: all stubs toolchain install kiosk install-kiosk test preview clean

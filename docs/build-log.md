@@ -242,6 +242,31 @@ kiosk needs, with their type strings:
 Not known yet: whether `activateApplicationAnimated:` works while the lock screen is up
 at boot, and whether music keeps playing with the screen locked.
 
+## Step 10: kiosk tweak, boot and relaunch
+
+`kiosk/WinPodKiosk.m`, built with `make kiosk`, installed with `make install-kiosk`.
+Hooks swap IMPs with `method_setImplementation`, so the dylib links Foundation,
+CoreFoundation (constant strings need `___CFConstantStringClassReference`), libobjc and
+libSystem, and not CydiaSubstrate. Substrate only loads it into SpringBoard.
+
+- `-[SpringBoard applicationDidFinishLaunching:]`: opens WinPod 2 s later. If the lock
+  screen is up, `unlockWithSound:NO` first.
+- `-[SBApplication exitedCommon]`: when WinPod exits, opens it again 2 s later.
+- Kill switch: `/var/mobile/Media/WinPod/kiosk-off`, read on every call.
+
+Tested in two stages, with `idevicesyslog -m WinPod` on the Mac (`ps` is not on the iPod):
+
+1. Kill switch present, then `killall SpringBoard`: log shows `WinPodKiosk: loaded, kiosk
+   off`, no "not hooked" line, and 9 s later `kiosk-off present, not opening WinPod`.
+   Normal home screen.
+2. Kill switch removed, respring: `opened WinPod (was locked: 1)` at +8 s. That first
+   WinPod was killed with signal 9 after 2 s, probably because it opened while the lock
+   screen was going away (not proven). The exit hook opened it again at +13 s and it
+   stayed. A Home press quit WinPod; it was back 3 s later.
+
+Unrelated: `MelderPushFix.dylib` (from the Melder package) fails to load in SpringBoard,
+"no suitable image found". It did so before this tweak.
+
 ## Licence note
 
 Winamp source (Winamp Collaborative License) forbids sharing modified code or forks.
