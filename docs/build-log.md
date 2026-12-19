@@ -267,6 +267,23 @@ Tested in two stages, with `idevicesyslog -m WinPod` on the Mac (`ps` is not on 
 Unrelated: `MelderPushFix.dylib` (from the Melder package) fails to load in SpringBoard,
 "no suitable image found". It did so before this tweak.
 
+## Step 11: Home button controls WinPod
+
+- The tweak hooks `-[SpringBoard menuButtonDown:]` and `menuButtonUp:` (both or neither).
+  While WinPod is in front of an unlocked, lit screen, it keeps the press from
+  SpringBoard: click = play/pause, double click (within 0.3 s) = next track, hold 5 s =
+  `-[SBUIController clickedMenuButton]` to the home screen, and no reopening until WinPod
+  is opened from its icon (`-[SBApplication launchSucceeded:]`, type `v12@0:4c8`).
+  Locked or dimmed: SpringBoard gets Home as usual, so it still wakes the iPod.
+- Tweak to app: Darwin notifications (`notify_post` in SpringBoard,
+  `CFNotificationCenterGetDarwinNotifyCenter` in WinPod),
+  `com.jocodes.winpod.home.playpause` and `.next`.
+- Boot fix: when the lock screen is up, unlock, then open WinPod 1.5 s later. After the
+  respring WinPod opened first time, no signal 9.
+- Checked on the iPod with the syslog: pause and resume by click, `Home held, leaving
+  kiosk mode`, no reopen, `kiosk mode back on` after tapping the icon, then a click
+  paused again. Double click was checked by eye; WinPod does not log track changes.
+
 ## Licence note
 
 Winamp source (Winamp Collaborative License) forbids sharing modified code or forks.

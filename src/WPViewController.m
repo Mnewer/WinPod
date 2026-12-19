@@ -17,6 +17,22 @@
 // (0.25 s, the marquee moving 5 px, one character, each time).
 #define TICK 0.05
 #define SLOW 5
+// Home button clicks, posted by the kiosk tweak in SpringBoard (kiosk/WinPodKiosk.m).
+#define NOTE_PLAYPAUSE CFSTR("com.jocodes.winpod.home.playpause")
+#define NOTE_NEXT CFSTR("com.jocodes.winpod.home.next")
+
+@interface WPViewController (Home)
+- (void)homePlayPause;
+- (void)homeNext;
+@end
+
+// Darwin notifications arrive on the run loop that registered, here the main one.
+static void homeNote(CFNotificationCenterRef c, void *observer, CFStringRef name,
+                     const void *obj, CFDictionaryRef info) {
+    WPViewController *vc = (WPViewController *)observer;
+    if (CFStringCompare(name, NOTE_NEXT, 0) == kCFCompareEqualTo) [vc homeNext];
+    else [vc homePlayPause];
+}
 
 @implementation WPViewController {
     WPPlayer *player;
@@ -51,11 +67,30 @@
             [WPSkinView setSnapshotDir:dbg];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(trackFinished:)
                                                      name:WPPlayerTrackFinished object:player];
+        CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
+        CFNotificationCenterAddObserver(dc, self, homeNote, NOTE_PLAYPAUSE, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(dc, self, homeNote, NOTE_NEXT, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
     }
     return self;
 }
 
+- (void)homePlayPause {
+    if ([player isPlaying]) {
+        if ([player isPaused]) [player resume]; else [player pause];
+    } else {
+        [self playIndex:current >= 0 ? current : 0];
+    }
+    [self refresh];
+}
+
+- (void)homeNext {
+    [self playIndex:[self step:1]];
+}
+
 - (void)dealloc {
+    CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), self);
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [timer invalidate];
     [player release];
